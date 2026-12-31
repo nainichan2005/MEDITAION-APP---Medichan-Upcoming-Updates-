@@ -15,16 +15,17 @@ export const dark: Palette = {
   accentSoft: "rgba(124,219,255,0.16)",
 };
 
+// Black ink on white, after the logo.
 export const light: Palette = {
-  bg: "#F4F7FB",
+  bg: "#FFFFFF",
   panel: "#FFFFFF",
-  card: "#EBF0F7",
-  border: "rgba(11,15,23,0.12)",
-  text: "#0B0F17",
-  muted: "#556070",
-  accent: "#0A6C94",
-  accentSoft: "rgba(10,108,148,0.12)",
-  accent2: "#0F7A4A", // success
+  card: "#F3F3F3",
+  border: "rgba(11,11,11,0.16)",
+  text: "#0B0B0B",
+  muted: "#5C5C5C",
+  accent: "#0B0B0B",
+  accentSoft: "rgba(11,11,11,0.08)",
+  accent2: "#0B0B0B", // success is also shown with a tick
 };
 
 export const ThemeContext = createContext<Palette>(dark);
