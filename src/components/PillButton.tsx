@@ -1,10 +1,12 @@
+import { useMemo } from "react";
+import { Pressable, StyleSheet, Text } from "react-native";
 import { useColors } from "../constants/colors";
-import { Pressable, Text } from "react-native";
+import { theme } from "../constants/theme";
 
 export default function PillButton({
   label,
-  active,
-  disabled,
+  active = false,
+  disabled = false,
   onPress,
 }: {
   label: string;
@@ -13,33 +15,51 @@ export default function PillButton({
   onPress: () => void;
 }) {
   const colors = useColors();
+  const dynamic = useMemo(
+    () => ({
+      container: {
+        backgroundColor: active ? colors.accentSoft : colors.card,
+        borderColor: active ? colors.accent : colors.border,
+        opacity: disabled && !active ? 0.45 : 1,
+      },
+      text: {
+        color: active ? colors.accent : colors.text,
+      },
+    }),
+    [active, disabled, colors]
+  );
+
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active, disabled }}
       style={({ pressed }) => [
-        {
-          paddingVertical: 10,
-          paddingHorizontal: 12,
-          borderRadius: 999,
-          backgroundColor: active ? colors.accentSoft : colors.card,
-          borderWidth: 1,
-          borderColor: active ? colors.accent : colors.border,
-          opacity: disabled && !active ? 0.4 : 1,
-          transform: [{ scale: pressed ? 0.98 : 1 }],
-        },
+        styles.pill,
+        dynamic.container,
+        pressed && !disabled && styles.pressed,
       ]}
     >
-      <Text
-        style={{
-          color: active ? colors.accent : colors.text,
-          fontWeight: "600",
-          fontSize: 12,
-          letterSpacing: 0.2,
-        }}
-      >
-        {label}
-      </Text>
+      <Text style={[styles.label, dynamic.text]}>{label}</Text>
     </Pressable>
   );
 }
+
+const styles = StyleSheet.create({
+  pill: {
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+    borderRadius: theme.radius.pill,
+    borderWidth: 1,
+  },
+  pressed: {
+    transform: [{ scale: 0.97 }],
+    opacity: 0.85,
+  },
+  label: {
+    fontWeight: "600",
+    fontSize: 12,
+    letterSpacing: 0.2,
+  },
+});

@@ -1,29 +1,25 @@
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useColors } from "../constants/colors";
-import { View, Text, Pressable } from "react-native";
 import { theme } from "../constants/theme";
-import Hero from "./Hero";
-import ChallengeFocus from "./ChallengeFocus";
-import ProgressBar from "./ProgressBar";
-import PillButton from "./PillButton";
-import Onboarding from "./Onboarding";
-import { buildChallenges, type Profile } from "../utils/challenges";
 import type { Stats } from "../types/meditation";
+import { DEFAULT_PROFILE, buildChallenges, type Challenge, type Profile } from "../utils/challenges";
+import { smoothLayout } from "../utils/motion";
+import Hero from "./Hero";
+import PillButton from "./PillButton";
+import ProgressBar from "./ProgressBar";
 
-const VIEWS = ["Focus", "List"] as const;
 const FILTERS = ["All", "To do", "Done"] as const;
 
 export default function ChallengesSection({
   profile,
   stats,
-  onSaveProfile,
   onToggle,
   onStartBreathing,
   onOpenTimer,
 }: {
   profile: Profile | null;
   stats: Stats;
-  onSaveProfile: (profile: Profile | null) => void;
   onToggle: (id: string) => void;
   onStartBreathing: () => void;
   onOpenTimer: () => void;
@@ -31,105 +27,186 @@ export default function ChallengesSection({
   const colors = useColors();
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("All");
 
-  const [view, setView] = useState<(typeof VIEWS)[number]>("Focus");
+  const activeProfile = profile ?? DEFAULT_PROFILE;
+  const doneSet = useMemo(() => new Set(stats.challengesDone), [stats.challengesDone]);
 
-  if (!profile) return <Onboarding onDone={onSaveProfile} />;
+  const all = useMemo(
+    () => buildChallenges(activeProfile, stats, doneSet),
+    [activeProfile, stats, doneSet]
+  );
 
-  const all = buildChallenges(profile, stats);
-  const done = all.filter((c) => c.progress >= 1).length;
-  const shown = all.filter((c) => filter === "All" || (filter === "Done") === c.progress >= 1);
+  const done = useMemo(
+    () => all.reduce((acc, c) => (c.progress >= 1 ? acc + 1 : acc), 0),
+    [all]
+  );
+
+  const shown = useMemo(
+    () =>
+      all.filter((c) => filter === "All" || (filter === "Done") === (c.progress >= 1)),
+    [all, filter]
+  );
+
+  const handleAction = useCallback(
+    (c: Challenge) => {
+      if (c.kind === "breath") onStartBreathing();
+      else if (c.kind === "timer") onOpenTimer();
+      else {
+        smoothLayout(200);
+        onToggle(c.id);
+      }
+    },
+    [onStartBreathing, onOpenTimer, onToggle]
+  );
+
+  const remaining = all.length - done;
 
   return (
-    <View style={{ flexGrow: 1, gap: 12, paddingBottom: theme.spacing.sm }}>
+    <View style={styles.container}>
       <Hero
-        title="Today's challenges"
+        title="Challenges"
         done={done}
         total={all.length}
-        note={done === all.length ? "All done for today. Nice work." : `${profile.goal}, ${profile.time} a day`}
+        note={
+          remaining === 0
+            ? "All done for today. Nice work."
+            : `${remaining} left for today · tap a challenge to complete it`
+        }
       />
 
-      <View style={{ flexDirection: "row", justifyContent: "center", gap: 10 }}>
-        {VIEWS.map((v) => (
-          <PillButton key={v} label={v} active={v === view} onPress={() => setView(v)} />
+      <View style={styles.filterRow}>
+        {FILTERS.map((f) => (
+          <PillButton
+            key={f}
+            label={f}
+            active={f === filter}
+            onPress={() => {
+              smoothLayout(180);
+              setFilter(f);
+            }}
+          />
         ))}
       </View>
 
-      {view === "Focus" ? (
-        <ChallengeFocus
-          challenges={all}
-          onAction={(c) => (c.kind === "breath" ? onStartBreathing() : c.kind === "timer" ? onOpenTimer() : onToggle(c.id))}
-        />
-      ) : (
-        <>
-          <View style={{ flexDirection: "row", gap: 10 }}>
-            {FILTERS.map((f) => (
-              <PillButton key={f} label={f} active={f === filter} onPress={() => setFilter(f)} />
-            ))}
-          </View>
+      {shown.length === 0 ? (
+        <Text style={[styles.emptyText, { color: colors.muted }]}>
+          {filter === "Done"
+            ? "Nothing finished yet. Pick one to start."
+            : "Nothing left to do today."}
+        </Text>
+      ) : null}
 
-          {shown.length === 0 ? (
-            <Text style={{ color: colors.muted, textAlign: "center", marginVertical: theme.spacing.lg }}>
-              {filter === "Done" ? "Nothing finished yet. Pick one to start." : "Nothing left to do today."}
-            </Text>
-          ) : null}
-
-          {shown.map((c) => {
-            const complete = c.progress >= 1;
-            const hint =
-              c.kind === "breath"
-                ? complete ? "Tap to breathe again" : "Tap to start breathing"
-                : c.kind === "timer"
-                ? "Tap to open the timer"
-                : complete ? "Tap to undo" : "Tap to mark done";
-            return (
-              <Pressable
-                key={c.id}
-                onPress={c.kind === "breath" ? onStartBreathing : c.kind === "timer" ? onOpenTimer : () => onToggle(c.id)}
-                accessibilityRole="button"
-                style={({ pressed }) => ({
-                  flexGrow: 1,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 14,
-                  padding: theme.spacing.md,
-                  borderRadius: theme.radius,
-                  borderWidth: 1,
+      <View style={styles.listWrap}>
+        {shown.map((c) => {
+          const complete = c.progress >= 1;
+          const hint =
+            c.kind === "breath"
+              ? complete
+                ? "Tap to breathe again"
+                : "Tap to start breathing"
+              : c.kind === "timer"
+              ? "Tap to open the timer"
+              : complete
+              ? "Tap to undo"
+              : "Tap to mark done";
+          return (
+            <Pressable
+              key={c.id}
+              onPress={() => handleAction(c)}
+              accessibilityRole="button"
+              accessibilityState={{ checked: complete }}
+              style={({ pressed }) => [
+                styles.itemCard,
+                {
                   borderColor: complete ? colors.accent2 : colors.border,
                   backgroundColor: colors.panel,
-                  transform: [{ scale: pressed ? 0.97 : 1 }],
-                })}
+                },
+                pressed && styles.pressed,
+              ]}
+            >
+              <View
+                style={[
+                  styles.badge,
+                  { borderColor: complete ? colors.accent2 : colors.accent },
+                ]}
               >
-                <View
-                  style={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: 18,
-                    borderWidth: 2,
-                    borderColor: complete ? colors.accent2 : colors.accent,
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
+                <Text
+                  style={[
+                    styles.badgeText,
+                    { color: complete ? colors.accent2 : colors.accent },
+                  ]}
                 >
-                  <Text style={{ color: complete ? colors.accent2 : colors.accent, fontWeight: "900" }}>
-                    {complete ? "✓" : c.kind === "manual" ? "" : "▶"}
-                  </Text>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: colors.text, fontWeight: "700", fontSize: 15 }}>{c.title}</Text>
-                  <Text style={{ color: colors.muted, fontSize: 12, marginTop: 4 }}>{hint}</Text>
-                  {c.kind !== "manual" ? (
-                    <View style={{ marginTop: 8 }}>
-                      <ProgressBar value={c.progress} />
-                    </View>
-                  ) : null}
-                </View>
-              </Pressable>
-            );
-          })}
-        </>
-      )}
-
-      <PillButton label="Change my answers" onPress={() => onSaveProfile(null)} />
+                  {complete ? "✓" : c.kind === "manual" ? "" : "▶"}
+                </Text>
+              </View>
+              <View style={styles.itemBody}>
+                <Text style={[styles.itemTitle, { color: colors.text }]}>{c.title}</Text>
+                <Text style={[styles.itemHint, { color: colors.muted }]}>{hint}</Text>
+                {c.kind !== "manual" ? (
+                  <View style={styles.progressWrap}>
+                    <ProgressBar value={c.progress} />
+                  </View>
+                ) : null}
+              </View>
+            </Pressable>
+          );
+        })}
+      </View>
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  container: {
+    flexGrow: 1,
+    gap: 12,
+    paddingBottom: theme.spacing.md,
+  },
+  filterRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  listWrap: {
+    gap: 10,
+  },
+  emptyText: {
+    textAlign: "center",
+    marginVertical: theme.spacing.lg,
+  },
+  itemCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    padding: theme.spacing.md,
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+  },
+  pressed: {
+    transform: [{ scale: 0.98 }],
+    opacity: 0.9,
+  },
+  badge: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  badgeText: {
+    fontWeight: "900",
+  },
+  itemBody: {
+    flex: 1,
+  },
+  itemTitle: {
+    fontWeight: "700",
+    fontSize: 15,
+  },
+  itemHint: {
+    fontSize: 12,
+    marginTop: 4,
+  },
+  progressWrap: {
+    marginTop: 8,
+  },
+});

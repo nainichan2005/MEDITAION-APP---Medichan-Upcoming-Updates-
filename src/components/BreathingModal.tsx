@@ -1,20 +1,35 @@
-import { useColors } from "../constants/colors";
 import { useEffect, useRef, useState } from "react";
-import { View, Text, Pressable, Modal, Animated, Easing } from "react-native";
-import { BREATH_PHASE_MS, BREATH_TARGET_CYCLES } from "../constants/data";
+import { Animated, Easing, Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { useColors } from "../constants/colors";
+import { BREATH_PATTERN_BY_ID, BREATH_PATTERNS } from "../constants/data";
+import { theme } from "../constants/theme";
+import type { BreathPatternId } from "../types/meditation";
+import PillButton from "./PillButton";
 
 export default function BreathingModal({
   visible,
+  patternId,
+  onSelectPattern,
   onClose,
 }: {
   visible: boolean;
+  patternId: BreathPatternId;
+  onSelectPattern: (id: BreathPatternId) => void;
   onClose: (completedCycles: number) => void;
 }) {
   const colors = useColors();
+  const pattern = BREATH_PATTERN_BY_ID.get(patternId) ?? BREATH_PATTERNS[0];
+
   const scale = useRef(new Animated.Value(1)).current;
+  const haloScale = useRef(new Animated.Value(1)).current;
+  const haloOpacity = useRef(new Animated.Value(0.35)).current;
+
   const cyclesRef = useRef(0);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   const [cycles, setCycles] = useState(0);
-  const [phase, setPhase] = useState<"in" | "out">("in");
+  const [phaseLabel, setPhaseLabel] = useState(pattern.phases[0].label);
 
   useEffect(() => {
     if (!visible) return;
@@ -22,81 +37,188 @@ export default function BreathingModal({
     cyclesRef.current = 0;
     setCycles(0);
     scale.setValue(1);
+    haloScale.setValue(1);
+    haloOpacity.setValue(0.35);
 
-    const run = () => {
+    const runPhase = (phaseIndex: number) => {
       if (cancelled) return;
-      setPhase("in");
-      Animated.timing(scale, {
-        toValue: 1.6,
-        duration: BREATH_PHASE_MS,
-        easing: Easing.inOut(Easing.ease),
-        useNativeDriver: true,
-      }).start(({ finished }) => {
-        if (!finished || cancelled) return;
-        setPhase("out");
+      const spec = pattern.phases[phaseIndex];
+      setPhaseLabel(spec.label);
+
+      const isExpanding = spec.targetScale > 1;
+      Animated.parallel([
         Animated.timing(scale, {
-          toValue: 1,
-          duration: BREATH_PHASE_MS,
+          toValue: spec.targetScale,
+          duration: spec.durationMs,
           easing: Easing.inOut(Easing.ease),
           useNativeDriver: true,
-        }).start(({ finished: done }) => {
-          if (!done || cancelled) return;
-          cyclesRef.current += 1;
-          setCycles(cyclesRef.current);
-          if (cyclesRef.current >= BREATH_TARGET_CYCLES) {
-            onClose(cyclesRef.current);
-            return;
-          }
-          run();
-        });
+        }),
+        Animated.timing(haloScale, {
+          toValue: isExpanding ? spec.targetScale * 1.18 : 1.05,
+          duration: spec.durationMs,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(haloOpacity, {
+          toValue: isExpanding ? 0.16 : 0.35,
+          duration: spec.durationMs,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ]).start(({ finished }) => {
+        if (!finished || cancelled) return;
+
+        const nextPhase = phaseIndex + 1;
+        if (nextPhase < pattern.phases.length) {
+          runPhase(nextPhase);
+          return;
+        }
+
+        cyclesRef.current += 1;
+        setCycles(cyclesRef.current);
+        if (cyclesRef.current >= pattern.targetCycles) {
+          onCloseRef.current(cyclesRef.current);
+          return;
+        }
+        runPhase(0);
       });
     };
 
-    run();
+    runPhase(0);
     return () => {
       cancelled = true;
       scale.stopAnimation();
+      haloScale.stopAnimation();
+      haloOpacity.stopAnimation();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
+  }, [visible, pattern, scale, haloScale, haloOpacity]);
 
   return (
-    <Modal visible={visible} animationType="fade" onRequestClose={() => onClose(cyclesRef.current)}>
-      <View style={{ flex: 1, backgroundColor: colors.bg, alignItems: "center", justifyContent: "center" }}>
-        <Text style={{ color: colors.muted, fontSize: 13, marginBottom: 56 }}>
-          Cycle {Math.min(cycles + 1, BREATH_TARGET_CYCLES)} of {BREATH_TARGET_CYCLES}
+    <Modal
+      visible={visible}
+      animationType="fade"
+      onRequestClose={() => onCloseRef.current(cyclesRef.current)}
+    >
+      <View style={[styles.container, { backgroundColor: colors.bg }]}>
+        <View style={styles.patternRow}>
+          {BREATH_PATTERNS.map((p) => (
+            <PillButton
+              key={p.id}
+              label={p.name}
+              active={p.id === pattern.id}
+              onPress={() => onSelectPattern(p.id)}
+            />
+          ))}
+        </View>
+        <Text style={[styles.patternHint, { color: colors.muted }]}>{pattern.subtitle}</Text>
+
+        <Text style={[styles.cycleText, { color: colors.muted }]}>
+          Cycle {Math.min(cycles + 1, pattern.targetCycles)} of {pattern.targetCycles}
         </Text>
 
-        <Animated.View
-          style={{
-            width: 120,
-            height: 120,
-            borderRadius: 60,
-            backgroundColor: colors.accentSoft,
-            borderWidth: 2,
-            borderColor: colors.accent,
-            transform: [{ scale }],
-          }}
-        />
+        <View style={styles.orbWrap}>
+          <Animated.View
+            style={[
+              styles.halo,
+              {
+                backgroundColor: colors.accentSoft,
+                opacity: haloOpacity,
+                transform: [{ scale: haloScale }],
+              },
+            ]}
+          />
+          <Animated.View
+            style={[
+              styles.orb,
+              {
+                backgroundColor: colors.accentSoft,
+                borderColor: colors.accent,
+                transform: [{ scale }],
+              },
+            ]}
+          />
+        </View>
 
-        <Text style={{ color: colors.text, fontSize: 24, fontWeight: "800", marginTop: 72 }}>
-          {phase === "in" ? "Breathe in…" : "Breathe out…"}
-        </Text>
+        <Text style={[styles.phaseText, { color: colors.text }]}>{phaseLabel}</Text>
 
         <Pressable
-          onPress={() => onClose(cyclesRef.current)}
-          style={{
-            marginTop: 48,
-            paddingVertical: 12,
-            paddingHorizontal: 28,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: colors.border,
-          }}
+          onPress={() => onCloseRef.current(cyclesRef.current)}
+          accessibilityRole="button"
+          accessibilityLabel="End breathing exercise"
+          style={({ pressed }) => [
+            styles.endButton,
+            { borderColor: colors.border, backgroundColor: colors.card },
+            pressed && styles.pressed,
+          ]}
         >
-          <Text style={{ color: colors.text, fontWeight: "700" }}>End</Text>
+          <Text style={[styles.endLabel, { color: colors.text }]}>End</Text>
         </Pressable>
       </View>
     </Modal>
   );
 }
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: theme.spacing.lg,
+  },
+  patternRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 8,
+  },
+  patternHint: {
+    marginTop: 8,
+    fontSize: 12,
+    letterSpacing: 0.4,
+  },
+  cycleText: {
+    fontSize: 13,
+    marginTop: 28,
+    marginBottom: 48,
+    fontVariant: ["tabular-nums"],
+  },
+  orbWrap: {
+    width: 140,
+    height: 140,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  halo: {
+    position: "absolute",
+    width: 136,
+    height: 136,
+    borderRadius: 68,
+  },
+  orb: {
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    borderWidth: 2,
+  },
+  phaseText: {
+    fontSize: 26,
+    fontWeight: "800",
+    marginTop: 72,
+    letterSpacing: 0.2,
+  },
+  endButton: {
+    marginTop: 44,
+    paddingVertical: 12,
+    paddingHorizontal: 32,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+  },
+  endLabel: {
+    fontWeight: "700",
+    fontSize: 14,
+  },
+  pressed: {
+    opacity: 0.75,
+    transform: [{ scale: 0.97 }],
+  },
+});
