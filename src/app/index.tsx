@@ -1,4 +1,4 @@
-import { View, ScrollView, Alert, Vibration, StatusBar, AppState, Animated, useColorScheme } from "react-native";
+import { View, ScrollView, Vibration, StatusBar, AppState, Animated, useColorScheme } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ThemeContext, dark, light } from "../constants/colors";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -13,6 +13,8 @@ import ChallengesSection from "../components/ChallengesSection";
 import CourseSection from "../components/CourseSection";
 import SettingsSection from "../components/SettingsSection";
 import BreathingModal from "../components/BreathingModal";
+import Dialog, { type DialogContent } from "../components/Dialog";
+import { scheduleFinishNotification } from "../utils/notifications";
 import { DAILY_SESSIONS, STORAGE_KEY } from "../constants/data";
 import { useCountdown } from "../hooks/useCountdown";
 import { DEFAULT_SETTINGS, EMPTY_STATS, localDateKey, rolloverStats, yesterdayKey } from "../utils/stats";
@@ -27,6 +29,7 @@ export default function HomeScreen() {
   const [stats, setStats] = useState<Stats>(EMPTY_STATS);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [breathingOpen, setBreathingOpen] = useState(false);
+  const [dialog, setDialog] = useState<DialogContent | null>(null);
 
   const activeSession = useMemo(
     () => DAILY_SESSIONS.find((s) => s.id === settings.activeSessionId) ?? DAILY_SESSIONS[2],
@@ -46,7 +49,7 @@ export default function HomeScreen() {
       } catch {
         // keep the stored data untouched instead of saving empty defaults over it
         canSaveRef.current = false;
-        Alert.alert("Couldn't load your progress", "Changes won't be saved for now. Restart the app to try again.");
+        setDialog({ title: "Couldn't load your progress", message: "Changes won't be saved for now. Restart the app to try again." });
       } finally {
         setHydrated(true);
       }
@@ -94,11 +97,18 @@ export default function HomeScreen() {
       };
     });
 
-    Alert.alert("Session complete 🌿", `Nice work — you sat for ${minutes} minutes.`);
+    setDialog({ title: "Session complete 🌿", message: `Nice work — you sat for ${minutes} minutes.` });
   }, [activeSession.minutes, settings.vibrationEnabled]);
 
   const timer = useCountdown(activeSession.minutes * 60, handleComplete);
   const timerLocked = timer.status === "running" || timer.status === "paused";
+
+  // a phone notification covers the finish while the app is in the background
+  useEffect(() => {
+    if (timer.status !== "running") return;
+    return scheduleFinishNotification(timer.remaining, activeSession.minutes, settings.vibrationEnabled);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timer.status, settings.vibrationEnabled]);
 
   const onSelectSession = (s: DailySession) => {
     if (timerLocked) return;
@@ -148,18 +158,16 @@ export default function HomeScreen() {
 
   /* ---- settings ---- */
   const resetProgress = () => {
-    Alert.alert("Reset all progress?", "This clears your streak, stats and completed lessons.", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Reset",
-        style: "destructive",
-        onPress: () => {
-          canSaveRef.current = true; // the user chose to start over
-          timer.reset(); // a running session must not count after the reset
-          setStats({ ...EMPTY_STATS, date: localDateKey() });
-        },
+    setDialog({
+      title: "Reset all progress?",
+      message: "This clears your streak, stats and completed lessons.",
+      confirmLabel: "Reset",
+      onConfirm: () => {
+        canSaveRef.current = true; // the user chose to start over
+        timer.reset(); // a running session must not count after the reset
+        setStats({ ...EMPTY_STATS, date: localDateKey() });
       },
-    ]);
+    });
   };
 
   /* ---------------------------------------------------------------------- */
@@ -237,6 +245,7 @@ export default function HomeScreen() {
       <TabBar active={tab} onChange={setTab} />
 
       <BreathingModal visible={breathingOpen} onClose={onBreathingClose} />
+      <Dialog content={breathingOpen ? null : dialog} onClose={() => setDialog(null)} />
     </SafeAreaView>
     </ThemeContext.Provider>
   );
