@@ -1,22 +1,32 @@
+import React, { useMemo } from "react";
+import { StyleSheet, View, type ViewStyle } from "react-native";
 import { useColors } from "../constants/colors";
-import React from "react";
-import { View } from "react-native";
 import { theme } from "../constants/theme";
 
-export default function Panel({ children }: { children: React.ReactNode }) {
+export default function Panel({
+  children,
+  style,
+}: {
+  children: React.ReactNode;
+  style?: ViewStyle;
+}) {
   const colors = useColors();
-  return (
-    <View
-      style={{
-        backgroundColor: colors.panel,
-        borderRadius: theme.radius,
-        borderWidth: 1,
-        borderColor: colors.border,
-        padding: theme.spacing.md,
-        marginBottom: theme.spacing.lg,
-      }}
-    >
-      {children}
-    </View>
+  const dynamic = useMemo(
+    () => ({
+      backgroundColor: colors.panel,
+      borderColor: colors.border,
+    }),
+    [colors.panel, colors.border]
   );
+
+  return <View style={[styles.panel, dynamic, style]}>{children}</View>;
 }
+
+const styles = StyleSheet.create({
+  panel: {
+    borderRadius: theme.radius.lg,
+    borderWidth: 1,
+    padding: theme.spacing.md,
+    marginBottom: theme.spacing.md,
+  },
+});

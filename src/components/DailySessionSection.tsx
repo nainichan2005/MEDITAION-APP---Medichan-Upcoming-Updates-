@@ -1,11 +1,15 @@
-import { View } from "react-native";
-import Panel from "./Panel";
-import SectionTitle from "./SectionTitle";
-import PillButton from "./PillButton";
+import { StyleSheet, View } from "react-native";
 import { DAILY_SESSIONS } from "../constants/data";
 import type { DailySession } from "../types/meditation";
+import Panel from "./Panel";
+import PillButton from "./PillButton";
+import SectionTitle from "./SectionTitle";
 
-export default function DailySessionSection({ activeSessionId, locked, onSelect }: {
+export default function DailySessionSection({
+  activeSessionId,
+  locked,
+  onSelect,
+}: {
   activeSessionId: string;
   locked: boolean;
   onSelect: (session: DailySession) => void;
@@ -16,7 +20,7 @@ export default function DailySessionSection({ activeSessionId, locked, onSelect 
         title="Daily Session"
         subtitle={locked ? "Reset the timer to change duration" : "Choose your duration"}
       />
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 } as any}>
+      <View style={styles.row}>
         {DAILY_SESSIONS.map((s) => (
           <PillButton
             key={s.id}
@@ -30,3 +34,11 @@ export default function DailySessionSection({ activeSessionId, locked, onSelect 
     </Panel>
   );
 }
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+});

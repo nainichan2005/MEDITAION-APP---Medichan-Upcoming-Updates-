@@ -1,5 +1,5 @@
+import { StyleSheet, Switch, Text, View } from "react-native";
 import { useColors } from "../constants/colors";
-import { View, Text, Switch } from "react-native";
 import { theme } from "../constants/theme";
 
 export default function SettingRow({
@@ -14,19 +14,36 @@ export default function SettingRow({
   const colors = useColors();
   return (
     <View
-      style={{
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: colors.border,
-        backgroundColor: colors.card,
-        padding: theme.spacing.sm,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-      }}
+      style={[
+        styles.row,
+        {
+          borderColor: colors.border,
+          backgroundColor: colors.card,
+        },
+      ]}
     >
-      <Text style={{ color: colors.text, fontWeight: "700" }}>{label}</Text>
-      <Switch trackColor={{ false: colors.border, true: colors.accent }} value={value} onValueChange={onChange} />
+      <Text style={[styles.label, { color: colors.text }]}>{label}</Text>
+      <Switch
+        trackColor={{ false: colors.border, true: colors.accent }}
+        value={value}
+        onValueChange={onChange}
+        accessibilityLabel={label}
+      />
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  row: {
+    borderRadius: theme.radius.sm + 2,
+    borderWidth: 1,
+    padding: theme.spacing.sm,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  label: {
+    fontWeight: "700",
+    fontSize: 14,
+  },
+});

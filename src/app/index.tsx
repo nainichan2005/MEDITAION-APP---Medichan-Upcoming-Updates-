@@ -1,243 +1,424 @@
-import { View, ScrollView, Alert, Vibration, StatusBar, AppState, Animated, useColorScheme } from "react-native";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Alert,
+  Animated,
+  Easing,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Vibration,
+  View,
+  useColorScheme,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { ThemeContext, dark, light } from "../constants/colors";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { theme } from "../constants/theme";
-import Header from "../components/Header";
-import TabBar, { type Tab } from "../components/TabBar";
-import StatsRow from "../components/StatsRow";
-import DailySessionSection from "../components/DailySessionSection";
-import TimerSection from "../components/TimerSection";
+import AssessmentModal from "../components/AssessmentModal";
+import BreathingModal from "../components/BreathingModal";
 import ChallengesSection from "../components/ChallengesSection";
 import CourseSection from "../components/CourseSection";
+import DailySessionSection from "../components/DailySessionSection";
+import Header from "../components/Header";
+import LoginScreen from "../components/LoginScreen";
 import SettingsSection from "../components/SettingsSection";
-import BreathingModal from "../components/BreathingModal";
-import { DAILY_SESSIONS, STORAGE_KEY } from "../constants/data";
+import StatsRow from "../components/StatsRow";
+import StatusSection from "../components/StatusSection";
+import TabBar, { type Tab } from "../components/TabBar";
+import TimerSection from "../components/TimerSection";
+import { ThemeContext, dark, light } from "../constants/colors";
+import { DAILY_SESSIONS, SESSION_BY_ID } from "../constants/data";
+import { theme } from "../constants/theme";
 import { useCountdown } from "../hooks/useCountdown";
-import { DEFAULT_SETTINGS, EMPTY_STATS, localDateKey, rolloverStats, yesterdayKey } from "../utils/stats";
-import type { DailySession, Settings, Stats } from "../types/meditation";
+import { useMeditationState } from "../hooks/useMeditationState";
+import type { DailySession, Stats } from "../types/meditation";
+
+/**
+ * Isolated HomeTab owns `useCountdown` so timer ticks never re-render
+ * Header, TabBar, Challenges, Courses, Settings, or BreathingModal.
+ */
+const HomeTab = memo(function HomeTab({
+  activeSessionId,
+  customMinutes,
+  vibrationEnabled,
+  stats,
+  resetSignal,
+  onSelectSession,
+  onCompleteSession,
+  onLockedChange,
+}: {
+  activeSessionId: string;
+  customMinutes: number | null;
+  vibrationEnabled: boolean;
+  stats: Stats;
+  resetSignal: number;
+  onSelectSession: (session: DailySession) => void;
+  onCompleteSession: (minutes: number) => void;
+  onLockedChange: (locked: boolean) => void;
+}) {
+  const session = SESSION_BY_ID.get(activeSessionId) ?? DAILY_SESSIONS[2];
+  const minutes = customMinutes ?? session.minutes;
+
+  const handleComplete = useCallback(() => {
+    if (vibrationEnabled) Vibration.vibrate([0, 400, 200, 400]);
+    onCompleteSession(minutes);
+    Alert.alert("Session complete 🌿", `Nice work — you sat for ${minutes} minutes.`);
+  }, [minutes, vibrationEnabled, onCompleteSession]);
+
+  const timer = useCountdown(minutes * 60, handleComplete);
+  const { reset: resetTimer, setDuration: setTimerDuration, status: timerStatus } = timer;
+  const timerLocked = timerStatus === "running" || timerStatus === "paused";
+  const lastResetRef = useRef(resetSignal);
+
+  useEffect(() => {
+    onLockedChange(timerLocked);
+  }, [timerLocked, onLockedChange]);
+
+  // Sync timer duration when hydrated session or lesson quick-start minutes change.
+  useEffect(() => {
+    if (timerStatus === "idle") {
+      setTimerDuration(minutes);
+    }
+    // Only re-sync when the desired minutes value changes while idle.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [minutes, setTimerDuration]);
+
+  // Reset running/paused timer when user resets all progress from Settings.
+  useEffect(() => {
+    if (resetSignal !== lastResetRef.current) {
+      lastResetRef.current = resetSignal;
+      resetTimer();
+    }
+  }, [resetSignal, resetTimer]);
+
+  const handleSelect = useCallback(
+    (s: DailySession) => {
+      if (timerLocked) return;
+      onSelectSession(s);
+      setTimerDuration(s.minutes);
+    },
+    [timerLocked, onSelectSession, setTimerDuration]
+  );
+
+  return (
+    <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+      <DailySessionSection
+        activeSessionId={customMinutes === null ? activeSessionId : ""}
+        locked={timerLocked}
+        onSelect={handleSelect}
+      />
+
+      <TimerSection timer={timer} minutes={minutes} />
+
+      <View style={styles.statsAnchor}>
+        <StatsRow stats={stats} />
+      </View>
+    </ScrollView>
+  );
+});
 
 export default function HomeScreen() {
   const [tab, setTab] = useState<Tab>("Home");
+  const [breathingOpen, setBreathingOpen] = useState(false);
+  const [firstCheckInOpen, setFirstCheckInOpen] = useState(false);
+  const [pendingName, setPendingName] = useState<string | undefined>(undefined);
+  const [timerLocked, setTimerLocked] = useState(false);
+  const [customMinutes, setCustomMinutes] = useState<number | null>(null);
+  const [resetSignal, setResetSignal] = useState(0);
+
   const systemScheme = useColorScheme();
   const fade = useRef(new Animated.Value(1)).current;
-  const [hydrated, setHydrated] = useState(false);
-  const canSaveRef = useRef(true); // false if saved data could not be loaded
-  const [stats, setStats] = useState<Stats>(EMPTY_STATS);
-  const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
-  const [breathingOpen, setBreathingOpen] = useState(false);
+  const tabShift = useRef(new Animated.Value(0)).current;
 
-  const activeSession = useMemo(
-    () => DAILY_SESSIONS.find((s) => s.id === settings.activeSessionId) ?? DAILY_SESSIONS[2],
-    [settings.activeSessionId]
+  const {
+    hydrated,
+    stats,
+    settings,
+    recordSession,
+    recordBreathCycles,
+    toggleLesson,
+    toggleChallenge,
+    resetAllStats,
+    setActiveSessionId,
+    setThemeMode,
+    setVibrationEnabled,
+    setBreathPatternId,
+    setAssessment,
+    markEntered,
+    logout,
+  } = useMeditationState();
+
+  // Smooth fade + gentle upward lift on tab switches without unmounting scroll views.
+  useLayoutEffect(() => {
+    fade.setValue(0.25);
+    tabShift.setValue(8);
+    Animated.parallel([
+      Animated.timing(fade, {
+        toValue: 1,
+        duration: 210,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(tabShift, {
+        toValue: 0,
+        duration: 210,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [tab, fade, tabShift]);
+
+  const handleSelectSession = useCallback(
+    (s: DailySession) => {
+      setCustomMinutes(null);
+      setActiveSessionId(s.id);
+    },
+    [setActiveSessionId]
   );
 
-  /* ---- load saved data once ---- */
-  useEffect(() => {
-    (async () => {
-      try {
-        const raw = await AsyncStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const saved = JSON.parse(raw) as { stats?: Stats; settings?: Settings };
-          if (saved.stats) setStats(rolloverStats({ ...EMPTY_STATS, ...saved.stats }));
-          if (saved.settings) setSettings({ ...DEFAULT_SETTINGS, ...saved.settings });
-        }
-      } catch {
-        // keep the stored data untouched instead of saving empty defaults over it
-        canSaveRef.current = false;
-        Alert.alert("Couldn't load your progress", "Changes won't be saved for now. Restart the app to try again.");
-      } finally {
-        setHydrated(true);
+  const handlePracticeLesson = useCallback(
+    (minutes: number) => {
+      if (timerLocked) {
+        Alert.alert(
+          "Timer is active",
+          "Finish or reset your current session on Home before changing the duration.",
+          [
+            { text: "Stay here", style: "cancel" },
+            { text: "Go to timer", onPress: () => setTab("Home") },
+          ]
+        );
+        return;
       }
-    })();
-  }, []);
+      setCustomMinutes(minutes);
+      setTab("Home");
+    },
+    [timerLocked]
+  );
 
-  /* ---- save on every change (after the initial load) ---- */
-  useEffect(() => {
-    if (!hydrated || !canSaveRef.current) return;
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify({ stats, settings })).catch(() => {});
-  }, [stats, settings, hydrated]);
+  const handleBreathingClose = useCallback(
+    (cycles: number) => {
+      setBreathingOpen(false);
+      recordBreathCycles(cycles);
+    },
+    [recordBreathCycles]
+  );
 
-  /* ---- refresh daily stats when the date changes ---- */
-  useEffect(() => {
-    const refresh = () => setStats(rolloverStats);
-    const id = setInterval(refresh, 60_000);
-    const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") refresh();
-    });
-    return () => {
-      clearInterval(id);
-      sub.remove();
-    };
-  }, []);
+  const handleStartBreathing = useCallback(() => setBreathingOpen(true), []);
+  const handleOpenTimer = useCallback(() => setTab("Home"), []);
+  const handleOpenChallenges = useCallback(() => setTab("Challenges"), []);
 
-  /* ---- timer ---- */
-  const handleComplete = useCallback(() => {
-    const minutes = activeSession.minutes;
-    if (settings.vibrationEnabled) Vibration.vibrate([0, 400, 200, 400]);
+  const handleLogout = useCallback(() => {
+    Alert.alert("Log out?", "Your progress stays saved on this device.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Log out",
+        onPress: () => {
+          setBreathingOpen(false);
+          setFirstCheckInOpen(false);
+          setTab("Home");
+          logout();
+        },
+      },
+    ]);
+  }, [logout]);
 
-    setStats((prev) => {
-      const s = rolloverStats(prev);
-      const today = localDateKey();
-      let streak = s.streak;
-      if (s.lastSessionDate !== today) {
-        streak = s.lastSessionDate === yesterdayKey() ? s.streak + 1 : 1;
-      }
-      return {
-        ...s,
-        sessionsToday: s.sessionsToday + 1,
-        minutesToday: s.minutesToday + minutes,
-        totalSessions: s.totalSessions + 1,
-        streak,
-        lastSessionDate: today,
-      };
-    });
-
-    Alert.alert("Session complete 🌿", `Nice work — you sat for ${minutes} minutes.`);
-  }, [activeSession.minutes, settings.vibrationEnabled]);
-
-  const timer = useCountdown(activeSession.minutes * 60, handleComplete);
-  const timerLocked = timer.status === "running" || timer.status === "paused";
-
-  const onSelectSession = (s: DailySession) => {
-    if (timerLocked) return;
-    setSettings((prev) => ({ ...prev, activeSessionId: s.id }));
-    timer.setDuration(s.minutes); // sets the duration only; the user presses Start
-  };
-
-  // keep timer display in sync once saved session loads from storage
-  useEffect(() => {
-    if (hydrated && timer.status === "idle") timer.setDuration(activeSession.minutes);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated]);
-
-  /* ---- breathing ---- */
-  const onBreathingClose = (cycles: number) => {
-    setBreathingOpen(false);
-    if (cycles > 0) {
-      setStats((prev) => {
-        const s = rolloverStats(prev);
-        return { ...s, breathCyclesToday: s.breathCyclesToday + cycles };
-      });
-    }
-  };
-
-  /* ---- courses ---- */
-  const toggleLesson = (lessonId: string) => {
-    setStats((prev) => ({
-      ...prev,
-      completedLessons: prev.completedLessons.includes(lessonId)
-        ? prev.completedLessons.filter((id) => id !== lessonId)
-        : [...prev.completedLessons, lessonId],
-    }));
-  };
-
-  /* ---- challenges ---- */
-  const toggleChallenge = (id: string) => {
-    setStats((prev) => {
-      const s = rolloverStats(prev);
-      return {
-        ...s,
-        challengesDone: s.challengesDone.includes(id)
-          ? s.challengesDone.filter((x) => x !== id)
-          : [...s.challengesDone, id],
-      };
-    });
-  };
-
-  /* ---- settings ---- */
-  const resetProgress = () => {
+  const handleResetProgress = useCallback(() => {
     Alert.alert("Reset all progress?", "This clears your streak, stats and completed lessons.", [
       { text: "Cancel", style: "cancel" },
       {
         text: "Reset",
         style: "destructive",
         onPress: () => {
-          canSaveRef.current = true; // the user chose to start over
-          timer.reset(); // a running session must not count after the reset
-          setStats({ ...EMPTY_STATS, date: localDateKey() });
+          setResetSignal((n) => n + 1);
+          resetAllStats();
         },
       },
     ]);
-  };
+  }, [resetAllStats]);
 
-  /* ---------------------------------------------------------------------- */
-
-  // gentle fade when the person switches tabs
-  useLayoutEffect(() => {
-    fade.setValue(0);
-    Animated.timing(fade, { toValue: 1, duration: 180, useNativeDriver: true }).start();
-  }, [tab, fade]);
-
-  const isDark = settings.themeMode === "system" ? systemScheme !== "light" : settings.themeMode === "dark";
+  const isDark =
+    settings.themeMode === "system" ? systemScheme !== "light" : settings.themeMode === "dark";
   const colors = isDark ? dark : light;
-  const setThemeMode = (themeMode: Settings["themeMode"]) => setSettings((prev) => ({ ...prev, themeMode }));
+  const toggleTheme = useCallback(
+    () => setThemeMode(isDark ? "light" : "dark"),
+    [isDark, setThemeMode]
+  );
 
-  if (!hydrated) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
+  const handleContinueAfterAuth = useCallback(
+    (signedUpName?: string) => {
+      setPendingName(signedUpName);
+      markEntered();
+      // Always open the 25-question reflection right after login, signup, or guest entry.
+      setFirstCheckInOpen(true);
+    },
+    [markEntered]
+  );
+
+  const handleFirstCheckInSave = useCallback(
+    (answers: NonNullable<typeof settings.assessment>) => {
+      setAssessment(answers);
+      setFirstCheckInOpen(false);
+      setTab("Status"); // Jump straight to their new analysis graph.
+    },
+    [setAssessment]
+  );
+
+  const handleFirstCheckInSkip = useCallback(() => {
+    setFirstCheckInOpen(false);
+  }, []);
+
+  if (!hydrated) {
+    return <View style={[styles.root, { backgroundColor: colors.bg }]} />;
+  }
+
+  if (!settings.hasEntered) {
+    return (
+      <ThemeContext.Provider value={colors}>
+        <SafeAreaView style={[styles.root, { backgroundColor: colors.bg }]}>
+          <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
+          <LoginScreen onContinue={handleContinueAfterAuth} />
+        </SafeAreaView>
+      </ThemeContext.Provider>
+    );
+  }
 
   return (
     <ThemeContext.Provider value={colors}>
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.bg }}>
-      <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
+      <SafeAreaView style={[styles.root, { backgroundColor: colors.bg }]}>
+        <StatusBar barStyle={isDark ? "light-content" : "dark-content"} />
 
-      {/* Challenges uses the whole screen */}
-      {tab !== "Challenges" && (
-        <Header isDark={isDark} onToggleTheme={() => setThemeMode(isDark ? "light" : "dark")} />
-      )}
+        {tab !== "Status" && tab !== "Challenges" ? (
+          <Header isDark={isDark} onToggleTheme={toggleTheme} />
+        ) : null}
 
-      <ScrollView
-        key={tab}
-        style={{ flex: 1 }}
-        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: theme.spacing.lg, paddingTop: tab === "Challenges" ? theme.spacing.sm : 0, paddingBottom: tab === "Challenges" ? theme.spacing.sm : 28 }}>
-        <Animated.View style={{ flexGrow: 1, opacity: fade }}>
-        {tab === "Home" && (
-          <>
-            <DailySessionSection
+        {/* Keep tabs mounted to preserve scroll position across switches. */}
+        <Animated.View
+          style={[
+            styles.tabContainer,
+            { opacity: fade, transform: [{ translateY: tabShift }] },
+          ]}
+        >
+          <View style={[styles.tabPane, tab !== "Home" && styles.hidden]}>
+            <HomeTab
               activeSessionId={settings.activeSessionId}
-              locked={timerLocked}
-              onSelect={onSelectSession}
+              customMinutes={customMinutes}
+              vibrationEnabled={settings.vibrationEnabled}
+              stats={stats}
+              resetSignal={resetSignal}
+              onSelectSession={handleSelectSession}
+              onCompleteSession={recordSession}
+              onLockedChange={setTimerLocked}
             />
+          </View>
 
-            <TimerSection timer={timer} minutes={activeSession.minutes} />
+          <View style={[styles.tabPane, tab !== "Status" && styles.hidden]}>
+            <ScrollView style={styles.scroll} contentContainerStyle={styles.challengesContent}>
+              <StatusSection
+                profile={settings.profile}
+                stats={stats}
+                assessment={settings.assessment}
+                onSaveAssessment={setAssessment}
+                onApplyMinutes={handlePracticeLesson}
+                onOpenChallenges={handleOpenChallenges}
+                onOpenTimer={handleOpenTimer}
+                onStartBreathing={handleStartBreathing}
+              />
+            </ScrollView>
+          </View>
 
-            <View style={{ marginTop: "auto" }}>
-              <StatsRow stats={stats} />
-            </View>
-          </>
-        )}
+          <View style={[styles.tabPane, tab !== "Challenges" && styles.hidden]}>
+            <ScrollView style={styles.scroll} contentContainerStyle={styles.challengesContent}>
+              <ChallengesSection
+                profile={settings.profile}
+                stats={stats}
+                onToggle={toggleChallenge}
+                onStartBreathing={handleStartBreathing}
+                onOpenTimer={handleOpenTimer}
+              />
+            </ScrollView>
+          </View>
 
-        {tab === "Challenges" && (
-          <ChallengesSection
-            profile={settings.profile}
-            stats={stats}
-            onSaveProfile={(profile) => setSettings((prev) => ({ ...prev, profile }))}
-            onToggle={toggleChallenge}
-            onStartBreathing={() => setBreathingOpen(true)}
-            onOpenTimer={() => setTab("Home")}
-          />
-        )}
+          <View style={[styles.tabPane, tab !== "Courses" && styles.hidden]}>
+            <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+              <CourseSection
+                completedLessons={stats.completedLessons}
+                onToggle={toggleLesson}
+                onPracticeLesson={handlePracticeLesson}
+              />
+            </ScrollView>
+          </View>
 
-        {tab === "Courses" && (
-          <CourseSection completedLessons={stats.completedLessons} onToggle={toggleLesson} />
-        )}
-
-        {tab === "Settings" && (
-          <SettingsSection
-            vibrationEnabled={settings.vibrationEnabled}
-            onToggleVibration={(v) => setSettings((prev) => ({ ...prev, vibrationEnabled: v }))}
-            onReset={resetProgress}
-            themeMode={settings.themeMode}
-            onThemeChange={setThemeMode}
-          />
-        )}
+          <View style={[styles.tabPane, tab !== "Settings" && styles.hidden]}>
+            <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+              <SettingsSection
+                vibrationEnabled={settings.vibrationEnabled}
+                onToggleVibration={setVibrationEnabled}
+                onLogout={handleLogout}
+                onReset={handleResetProgress}
+                themeMode={settings.themeMode}
+                onThemeChange={setThemeMode}
+                breathPatternId={settings.breathPatternId}
+                onBreathPatternChange={setBreathPatternId}
+              />
+            </ScrollView>
+          </View>
         </Animated.View>
-      </ScrollView>
 
-      <TabBar active={tab} onChange={setTab} />
+        <TabBar active={tab} onChange={setTab} />
 
-      <BreathingModal visible={breathingOpen} onClose={onBreathingClose} />
-    </SafeAreaView>
+        {/* Mount modals only when open to avoid holding idle animated nodes in memory. */}
+        {breathingOpen ? (
+          <BreathingModal
+            visible={breathingOpen}
+            patternId={settings.breathPatternId}
+            onSelectPattern={setBreathPatternId}
+            onClose={handleBreathingClose}
+          />
+        ) : null}
+
+        {firstCheckInOpen ? (
+          <AssessmentModal
+            visible={firstCheckInOpen}
+            initialAnswers={
+              pendingName
+                ? { ...(settings.assessment ?? {}), name: settings.assessment?.name || pendingName }
+                : settings.assessment
+            }
+            cancelLabel="Skip for now"
+            onSave={handleFirstCheckInSave}
+            onClose={handleFirstCheckInSkip}
+          />
+        ) : null}
+      </SafeAreaView>
     </ThemeContext.Provider>
   );
 }
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  tabContainer: {
+    flex: 1,
+  },
+  tabPane: {
+    flex: 1,
+  },
+  hidden: {
+    display: "none",
+  },
+  scroll: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: theme.spacing.lg,
+    paddingBottom: 24,
+  },
+  challengesContent: {
+    flexGrow: 1,
+    paddingHorizontal: theme.spacing.lg,
+    paddingTop: theme.spacing.sm,
+    paddingBottom: theme.spacing.sm,
+  },
+  statsAnchor: {
+    marginTop: "auto",
+  },
+});

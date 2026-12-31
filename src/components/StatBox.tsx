@@ -1,23 +1,41 @@
+import { StyleSheet, Text, View } from "react-native";
 import { useColors } from "../constants/colors";
-import { View, Text } from "react-native";
 import { theme } from "../constants/theme";
 
 export default function StatBox({ label, value }: { label: string; value: string | number }) {
   const colors = useColors();
   return (
     <View
-      style={{
-        flex: 1,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: colors.border,
-        backgroundColor: colors.card,
-        padding: theme.spacing.sm,
-        alignItems: "center",
-      }}
+      style={[
+        styles.box,
+        {
+          borderColor: colors.border,
+          backgroundColor: colors.card,
+        },
+      ]}
     >
-      <Text style={{ color: colors.text, fontSize: 20, fontWeight: "800" }}>{value}</Text>
-      <Text style={{ color: colors.muted, fontSize: 11, marginTop: 4 }}>{label}</Text>
+      <Text style={[styles.value, { color: colors.text }]}>{value}</Text>
+      <Text style={[styles.label, { color: colors.muted }]}>{label}</Text>
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  box: {
+    flex: 1,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    paddingVertical: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.xs,
+    alignItems: "center",
+  },
+  value: {
+    fontSize: 21,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  label: {
+    fontSize: 11,
+    marginTop: 3,
+  },
+});
